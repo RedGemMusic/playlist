@@ -33,6 +33,16 @@ a:hover { text-decoration: underline; }
 
 h1 { color: var(--strong); margin-bottom: 20px; }
 
+/* ---- Live Playlist / Removed Songs tabs (as the Fish page's) ---- */
+.tabs { display: flex; gap: 4px; border-bottom: 2px solid var(--panel-2); margin-bottom: 16px; overflow-x: auto; overflow-y: hidden; }
+.tabs button {
+    padding: 10px 18px; font-size: 15px; font-family: inherit; background: none; border: none; color: var(--muted);
+    border-bottom: 3px solid transparent; margin-bottom: -2px; cursor: pointer; white-space: nowrap;
+}
+.tabs button:hover { color: var(--strong); }
+.tabs button.on { color: var(--strong); border-bottom-color: var(--accent); }
+.tabs .n { color: var(--muted); font-size: 13px; margin-left: 6px; }
+
 /* ---- column chooser ---- */
 .columns { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 14px; }
 .columns .lbl { color: var(--muted); font-size: 14px; margin-right: 4px; }

@@ -10,6 +10,8 @@
 //           altGame / altTitle = the real game / title of a disguised song:
 //           searched by the Game / Title filters, never shown.
 //   ratings [songIx, userIx, rating]     (each rater's latest rating)
+//   removed, removedRatings              the same shapes, for the songs in
+//           Music\6 - Removed (the Removed Songs tab; #removed in the URL)
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -41,7 +43,9 @@ const STORE = 'playlist.columns.v1';
 const WIDTH_STORE = 'playlist.widths.v1';
 
 let D = null;
-let songs = [];                  // song objects
+const lists = { live: [], removed: [] };   // song objects per tab
+let view = 'live';
+let songs = [];                  // the shown tab's song objects
 const shown = {};                // column key -> visible
 const sortState = { col: null, dir: 1 };
 const filters = {};              // text: key -> string; range: key + '.min' / '.max'; 'rating.state': '' | 'rated' | 'unrated'
@@ -61,9 +65,8 @@ fetch('data/library.json', { cache: 'no-cache' })
         $('#updated').textContent = '';
     });
 
-function init(data) {
-    D = data;
-    songs = D.songs.map((s, i) => ({
+function makeSongs(rows, ratings) {
+    const list = rows.map((s, i) => ({
         i, game: s[0], title: s[1], length: s[2], rating: s[3], raters: s[4], tags: s[5],
         album: s[6], disc: s[7], track: s[8],
         gameKey: (s[0] + '\n' + s[9]).toLowerCase(),
@@ -71,13 +74,42 @@ function init(data) {
         tagKeys: s[5].map(t => t.toLowerCase()),
         ratings: [],
     }));
-    for (const [si, ui, r] of D.ratings) songs[si].ratings.push({ user: D.users[ui], userKey: D.users[ui].toLowerCase(), r });
+    for (const [si, ui, r] of ratings) list[si].ratings.push({ user: D.users[ui], userKey: D.users[ui].toLowerCase(), r });
     // A song's raters: highest rating first, ties alphabetically.
-    for (const s of songs) s.ratings.sort((a, b) => b.r - a.r || a.userKey.localeCompare(b.userKey));
+    for (const s of list) s.ratings.sort((a, b) => b.r - a.r || a.userKey.localeCompare(b.userKey));
     // The library's own order: album, disc, track, title.
-    const order = [...songs].sort((a, b) => a.album.localeCompare(b.album) || a.disc - b.disc || a.track - b.track
+    const order = [...list].sort((a, b) => a.album.localeCompare(b.album) || a.disc - b.disc || a.track - b.track
         || a.title.localeCompare(b.title) || a.i - b.i);
     order.forEach((s, k) => { s.ord = k; });
+    return list;
+}
+
+// The tab comes from the URL (#removed), so either tab can be linked to.
+function showView(v) {
+    view = v === 'removed' ? 'removed' : 'live';
+    songs = lists[view];
+    document.querySelectorAll('.tabs button').forEach(b => {
+        const on = b.dataset.view === view;
+        b.classList.toggle('on', on);
+        b.setAttribute('aria-selected', on);
+    });
+}
+
+function init(data) {
+    D = data;
+    lists.live = makeSongs(D.songs, D.ratings);
+    lists.removed = makeSongs(D.removed || [], D.removedRatings || []);
+    document.querySelectorAll('.tabs button').forEach(b => {
+        b.insertAdjacentHTML('beforeend', `<span class="n">${fmt(lists[b.dataset.view].length)}</span>`);
+        b.addEventListener('click', () => {
+            if (b.dataset.view === view) return;
+            history.replaceState(null, '', b.dataset.view === 'removed' ? '#removed' : location.pathname + location.search);
+            showView(b.dataset.view);
+            render();
+        });
+    });
+    window.addEventListener('hashchange', () => { showView(location.hash.slice(1)); render(); });
+    showView(location.hash.slice(1));
 
     const saved = load(STORE);
     for (const c of COLS) shown[c.key] = saved && typeof saved[c.key] === 'boolean' ? saved[c.key] : c.on;
@@ -357,12 +389,14 @@ function render() {
         }
         parts.push(h + '</tr>');
     });
-    const body = parts.join('') || `<tr><td colspan="${cols.length}" class="dim">No songs match these filters.</td></tr>`;
+    const none = songs.length ? 'No songs match these filters.' : 'No songs here.';
+    const body = parts.join('') || `<tr><td colspan="${cols.length}" class="dim">${none}</td></tr>`;
 
     const nSongs = new Set(rows.map(r => r.s)).size;
+    const noun = view === 'removed' ? 'removed songs' : 'songs';
     const ratingsInfo = perRating() ? ` · ${fmt(rows.filter(r => r.rt).length)} ratings` : '';
-    $('#info').textContent = (nSongs === songs.length ? `Showing ${fmt(songs.length)} songs`
-        : `Showing ${fmt(nSongs)} of ${fmt(songs.length)} songs`) + ratingsInfo + ' · click a heading to sort, drag its edge to resize';
+    $('#info').textContent = (nSongs === songs.length ? `Showing ${fmt(songs.length)} ${noun}`
+        : `Showing ${fmt(nSongs)} of ${fmt(songs.length)} ${noun}`) + ratingsInfo + ' · click a heading to sort, drag its edge to resize';
     $('#reset').disabled = !anyFilter();
 
     const el = $('#library');
