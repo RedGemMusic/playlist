@@ -12,8 +12,8 @@
 //   ratings [songIx, userIx, rating]     (each rater's latest rating)
 //   removed, removedRatings              the same shapes, for the songs in
 //           Music\6 - Removed (the Removed Songs tab; #removed in the URL)
-//   trendsetters [userIx, meanAbsDiff, songs]  per-user summary for the
-//           Analytics tab (analytics.js; #analytics, #analytics/<username>)
+//   (the Analytics tab, analytics.js, computes everything from the above;
+//           #analytics, #analytics/<username>)
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));

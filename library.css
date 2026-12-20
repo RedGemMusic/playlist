@@ -180,4 +180,7 @@ svg.hist { width: 100%; height: auto; display: block; }
 .tile .lbl { display: block; color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; }
 .tile .val { display: block; color: var(--strong); font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .badges { display: flex; flex-wrap: wrap; gap: 8px; }
-.badge { padding: 6px 12px; border-radius: 16px; border: 1px solid var(--accent); color: var(--strong); font-size: 14px; }
+.badge { padding: 6px 12px; border-radius: 16px; border: 1px solid var(--accent); color: var(--strong); font-size: 14px; }.segs { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
+.seg.bins { align-items: stretch; }
+.seg .seg-l { padding: 5px 10px; font-size: 13px; color: var(--muted); border-right: 1px solid var(--line); }
+svg.hist line.tick { stroke: var(--line); }

@@ -7,8 +7,6 @@
 //
 // Comparisons with "the community" use the OTHER raters' plain average for the
 // song (the user's own rating left out), on songs at least 2 others have rated.
-// Trendsetter comes pre-summarised from PublishPlaylist (data.trendsetters),
-// because rating order is never published per song.
 
 const AN = {
     // Adjustable on the page (Top OSTs / Tag rankings boxes); these are the defaults.
@@ -22,7 +20,6 @@ const RULES = {
     userMinRatings: 50,    // community accolades
     userMinCompared: 10,
     twinMinShared: 30,     // taste twins: songs both rated
-    trendMinSongs: 20,     // Trendsetter: songs the user rated first
     // Profiles
     pDistMin: 10, pCompareMin: 10, pOstMinSongs: 3, pTagMinSongs: 5,
 };
@@ -32,6 +29,8 @@ const LOCKED = 'Rate more songs to unlock this!';
 let A = null;                       // computed once per page load
 const open = new Set();             // ranked lists showing in full
 let histMode = 'songs';
+const BINS = [0.1, 0.2, 0.5, 1];      // histogram bar widths offered; the first is the default
+let binSize = BINS[0];
 
 const r2 = x => x.toFixed(2);
 const signed = x => (x > 0 ? '+' : x < 0 ? '−' : '±') + Math.abs(x).toFixed(2);
@@ -74,10 +73,6 @@ function computeAnalytics() {
         u.hot = u.cmp.length ? mean(u.cmp.map(x => Math.abs(x.d))) : null;
         u.eligible = u.n >= RULES.userMinRatings && u.cmp.length >= RULES.userMinCompared;
     }
-    for (const [ix, diff, n] of D.trendsetters || []) {
-        const u = users.get(D.users[ix].toLowerCase());
-        if (u) u.trend = { diff, n };
-    }
 
     // Every pair of raters with enough songs in common (profiles use all of them).
     const all = [...users.values()].sort((a, b) => a.key.localeCompare(b.key));
@@ -94,12 +89,14 @@ function computeAnalytics() {
     pairs.sort((p, q) => q.r - p.r || q.shared - p.shared);
 
     const el = all.filter(u => u.eligible);
+    const elPairs = pairs.filter(p => p.a.eligible && p.b.eligible);
     const boards = {
+        agree: [...el].sort((a, b) => a.hot - b.hot),
         hot: [...el].sort((a, b) => b.hot - a.hot),
-        harsh: [...el].sort((a, b) => a.bias - b.bias),
         generous: [...el].sort((a, b) => b.bias - a.bias),
-        trend: el.filter(u => u.trend && u.trend.n >= RULES.trendMinSongs).sort((a, b) => a.trend.diff - b.trend.diff),
-        twins: pairs.filter(p => p.a.eligible && p.b.eligible),
+        harsh: [...el].sort((a, b) => a.bias - b.bias),
+        twins: elPairs,
+        opp: [...elPairs].sort((p, q) => p.r - q.r || q.shared - p.shared),
     };
     const multi = songs.filter(s => s.ratings.length >= RULES.songMinRaters);
     A = {
@@ -142,39 +139,51 @@ const numIn = (key, label) =>
     `<label class="cfg">${label} <input type="number" min="1" step="1" data-cfg="${key}" value="${AN[key]}"></label>`;
 
 // Histogram as SVG. series[0] is drawn as full-width bars; series[1] (optional)
-// as narrower bars on top. Bins are centred on multiples of `bin`.
-function histogram(series, { bin, pct, unit }) {
+// as narrower bars on top. Bars are [lo, lo + bin) - bottom included, top
+// excluded - from the lowest whole number up to 10, then one bar for exactly 10.
+const binIndex = (v, lo, bin, nb) => v >= 10 ? nb : Math.max(0, Math.min(nb - 1, Math.floor((v - lo) / bin + 1e-7)));
+function histogram(series, { pct, unit }) {
+    const bin = binSize;
     const vals = series.flatMap(s => s.values);
     const lo = Math.min(Math.floor(Math.min(...vals)), 5), hi = 10;
-    const nb = Math.round((hi - lo) / bin) + 1;
+    const nb = Math.round((hi - lo) / bin);          // regular bars; index nb is the 10.0 bar
     const counts = series.map(s => {
-        const c = new Array(nb).fill(0);
-        for (const v of s.values) c[Math.min(nb - 1, Math.max(0, Math.round((v - lo) / bin)))]++;
+        const c = new Array(nb + 1).fill(0);
+        for (const v of s.values) c[binIndex(v, lo, bin, nb)]++;
         return pct ? c.map(x => x / s.values.length * 100) : c;
     });
     const W = 800, H = 260, L = 46, R = 10, T = 12, B = 34, pw = W - L - R, ph = H - T - B;
+    const gap = 0.6;                                  // space (in bars) before the 10.0 bar
+    const bw = pw / (nb + 1 + gap);
+    const xOf = k => L + (k < nb ? k : nb + gap) * bw;
     const max = Math.max(...counts.flat()) || 1;
     const step = niceStep(max / 4);
     const top = Math.ceil(max / step) * step;
-    const bw = pw / nb, y = v => T + ph - v / top * ph;
+    const y = v => T + ph - v / top * ph;
+    const lbl = x => x.toFixed(1);
     let g = '';
     for (let v = 0; v <= top + 1e-9; v += step)
         g += `<line class="grid" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text class="ax" x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${pct ? Math.round(v) + '%' : fmt(v)}</text>`;
-    for (let x = Math.ceil(lo); x <= hi; x++) {
-        const cx = L + ((x - lo) / bin + 0.5) * bw;
-        g += `<text class="ax" x="${cx}" y="${H - 12}" text-anchor="middle">${x}</text>`;
+    for (let x = lo; x < hi; x++) {
+        const ex = xOf(Math.round((x - lo) / bin));
+        g += `<line class="tick" x1="${ex}" x2="${ex}" y1="${T + ph}" y2="${T + ph + 5}"/><text class="ax" x="${ex}" y="${H - 12}" text-anchor="middle">${x}</text>`;
     }
+    g += `<text class="ax" x="${xOf(nb) + bw / 2}" y="${H - 12}" text-anchor="middle">10</text>`;
     counts.forEach((c, si) => {
-        const inset = si ? bw * 0.28 : bw * 0.06;
+        const inset = si ? bw * 0.28 : Math.min(1, bw * 0.06);
         c.forEach((v, k) => {
             if (!v) return;
-            const a = lo + k * bin - bin / 2, b = a + bin;
-            const tip = `${series[si].label}: ${a.toFixed(2)}–${b.toFixed(2)} · ${pct ? v.toFixed(1) + '%' : fmt(v) + ' ' + unit}`;
-            g += `<rect class="${series[si].cls}" x="${L + k * bw + inset}" y="${y(v)}" width="${Math.max(1, bw - 2 * inset)}" height="${T + ph - y(v)}"><title>${esc(tip)}</title></rect>`;
+            const a = lo + k * bin;
+            const range = k === nb ? 'exactly 10' : `${lbl(a)} to under ${lbl(a + bin)}`;
+            const tip = `${series[si].label}: ${range} · ${pct ? v.toFixed(1) + '%' : fmt(v) + ' ' + unit}`;
+            g += `<rect class="${series[si].cls}" x="${xOf(k) + inset}" y="${y(v)}" width="${Math.max(1, bw - 2 * inset)}" height="${T + ph - y(v)}"><title>${esc(tip)}</title></rect>`;
         });
     });
     return `<svg class="hist" viewBox="0 0 ${W} ${H}" role="img">${g}</svg>`;
 }
+const binPicker = () => `<div class="seg bins"><span class="seg-l">Bar width</span>${BINS.map(b =>
+    `<button type="button" data-bin="${b}" class="${binSize === b ? 'on' : ''}">${b.toFixed(1)}</button>`).join('')}</div>`;
+const BIN_NOTE = 'Each bar includes its lower bound and stops just under the next (9.8 bar = 9.8 to under 10); exactly 10 has its own bar.';
 function niceStep(x) {
     const p = 10 ** Math.floor(Math.log10(x || 1)), f = x / p;
     return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * p;
@@ -196,9 +205,10 @@ function overviewHtml() {
     const curve = card('Rating distribution',
         songsMode ? `Every rated song's community rating (as shown on stream) · ${fmt(values.length)} songs · ${stats(values)}`
                   : `Every individual rating · ${fmt(values.length)} ratings · ${stats(values)}`,
-        `<div class="seg">${[['songs', 'Song ratings'], ['ratings', 'Individual ratings']].map(([k, t]) =>
-            `<button type="button" data-hist="${k}" class="${histMode === k ? 'on' : ''}">${t}</button>`).join('')}</div>` +
-        histogram([{ values, cls: 'b1', label: songsMode ? 'Songs' : 'Ratings' }], { bin: songsMode ? 0.25 : 0.5, unit: songsMode ? 'songs' : 'ratings' }),
+        `<div class="segs"><div class="seg">${[['songs', 'Song ratings'], ['ratings', 'Individual ratings']].map(([k, t]) =>
+            `<button type="button" data-hist="${k}" class="${histMode === k ? 'on' : ''}">${t}</button>`).join('')}</div>${binPicker()}</div>` +
+        histogram([{ values, cls: 'b1', label: songsMode ? 'Songs' : 'Ratings' }], { unit: songsMode ? 'songs' : 'ratings' }) +
+        `<p class="crit">${BIN_NOTE}</p>`,
         'wide');
 
     const osts = groupRanking(communityItems(), s => [s.game], AN.ostMinSongs, AN.ostMinRatings);
@@ -227,19 +237,20 @@ function overviewHtml() {
 
     const ustat = u => `avg rating ${r2(u.avg)} · ${fmt(u.n)} ratings`;
     const b = A.boards;
+    const pairCard = (title, crit, id, rows) => card(title, `${crit} · ${RULES.twinMinShared}+ songs in common`,
+        rows.length ? ranked(id, rows, p => item(`${userLink(p.a.name)} &amp; ${userLink(p.b.name)}`, `${fmt(p.shared)} songs in common`, r2(p.r)))
+                    : '<p class="lock">Nobody qualifies yet.</p>');
     const acc = [
+        card('🤝 Most Agreeable', 'Closest, on average, to the other raters on the same songs',
+            ranked('agree', b.agree, u => item(userLink(u.name), ustat(u), '±' + r2(u.hot)))),
         card('🔥 Hottest Take', 'Furthest, on average, from the other raters on the same songs',
             ranked('hot', b.hot, u => item(userLink(u.name), ustat(u), '±' + r2(u.hot)))),
-        card('🧊 Harshest Critic', 'Rates lowest compared with the other raters on the same songs',
-            ranked('harsh', b.harsh, u => item(userLink(u.name), ustat(u), signed(u.bias)))),
         card('💖 Most Generous', 'Rates highest compared with the other raters on the same songs',
             ranked('gen', b.generous, u => item(userLink(u.name), ustat(u), signed(u.bias)))),
-        card('🔮 Trendsetter', `On songs they rated first, closest to where the others' average ended up · ${RULES.trendMinSongs}+ songs rated first`,
-            b.trend.length ? ranked('trend', b.trend, u => item(userLink(u.name), `${ustat(u)} · ${fmt(u.trend.n)} songs rated first`, r2(u.trend.diff) + ' off'))
-                           : '<p class="lock">Nobody qualifies yet.</p>'),
-        card('👯 Taste Twins', `The pairs whose ratings agree most (correlation) · ${RULES.twinMinShared}+ songs in common`,
-            b.twins.length ? ranked('twins', b.twins, p => item(`${userLink(p.a.name)} &amp; ${userLink(p.b.name)}`, `${fmt(p.shared)} songs in common`, r2(p.r)))
-                           : '<p class="lock">Nobody qualifies yet.</p>'),
+        card('🧊 Harshest Critic', 'Rates lowest compared with the other raters on the same songs',
+            ranked('harsh', b.harsh, u => item(userLink(u.name), ustat(u), signed(u.bias)))),
+        pairCard('👯 Taste Twins', 'The pairs whose ratings agree most (correlation)', 'twins', b.twins),
+        pairCard('⚔️ Opinion Opponents', 'The pairs whose ratings agree least (correlation)', 'opp', b.opp),
     ];
 
     return `<div class="an-head">${picker}</div>
@@ -271,18 +282,19 @@ function profileHtml(u) {
         tile('Average rating', r2(u.avg)),
         enough ? tile('Vs. other raters', signed(u.bias), u.bias > 0.05 ? 'rates higher' : u.bias < -0.05 ? 'rates lower' : 'right on average')
                : tile('Vs. other raters', '–', LOCKED),
-        enough ? tile('Hottest-take score', '±' + r2(u.hot), u.eligible ? rankOf(A.boards.hot) : 'average difference')
-               : tile('Hottest-take score', '–', LOCKED),
+        enough ? tile('Average difference', '±' + r2(u.hot), u.eligible ? rankOf(A.boards.agree, 'most agreeable') : 'from the other raters')
+               : tile('Average difference', '–', LOCKED),
     ];
-    if (u.trend && u.trend.n >= RULES.trendMinSongs) tiles.push(tile('Trendsetter score', r2(u.trend.diff) + ' off', `${fmt(u.trend.n)} songs rated first`));
 
     const held = [];
     const b = A.boards;
+    const inPair = p => p && (p.a === u || p.b === u);
+    if (b.agree[0] === u) held.push('🤝 Most Agreeable');
     if (b.hot[0] === u) held.push('🔥 Hottest Take');
-    if (b.harsh[0] === u) held.push('🧊 Harshest Critic');
     if (b.generous[0] === u) held.push('💖 Most Generous');
-    if (b.trend[0] === u) held.push('🔮 Trendsetter');
-    if (b.twins[0] && (b.twins[0].a === u || b.twins[0].b === u)) held.push('👯 Taste Twins');
+    if (b.harsh[0] === u) held.push('🧊 Harshest Critic');
+    if (inPair(b.twins[0])) held.push('👯 Taste Twins');
+    if (inPair(b.opp[0])) held.push('⚔️ Opinion Opponents');
     const accolades = u.eligible
         ? (held.length ? `<div class="badges">${held.map(h => `<span class="badge">${h}</span>`).join('')}</div>` : '<p class="crit">No accolades held right now.</p>')
         : lock(`Community accolades need ${RULES.userMinRatings} ratings (${fmt(u.n)} so far).`);
@@ -290,7 +302,9 @@ function profileHtml(u) {
     const everyone = A.songs.flatMap(s => s.ratings.map(x => x.r));
     const dist = u.n >= RULES.pDistMin
         ? `<div class="legend"><span class="k b2"></span>${esc(u.name)}<span class="k b1"></span>Everyone</div>` +
-          histogram([{ values: everyone, cls: 'b1', label: 'Everyone' }, { values: u.list.map(x => x.r), cls: 'b2', label: u.name }], { bin: 0.5, pct: true })
+          binPicker() +
+          histogram([{ values: everyone, cls: 'b1', label: 'Everyone' }, { values: u.list.map(x => x.r), cls: 'b2', label: u.name }], { pct: true }) +
+          `<p class="crit">${BIN_NOTE}</p>`
         : lock(`Needs ${RULES.pDistMin} ratings.`);
 
     const mine = u.list.map(x => ({ s: x.s, rs: [x.r] }));
@@ -299,6 +313,8 @@ function profileHtml(u) {
     const favs = [...u.list].sort((a, b) => b.r - a.r || (b.s.rating ?? 0) - (a.s.rating ?? 0));
     const dis = [...u.cmp].sort((a, b) => Math.abs(b.d) - Math.abs(a.d));
     const twins = A.pairs.filter(p => p.a === u || p.b === u);
+    const opps = [...twins].sort((p, q) => p.r - q.r || q.shared - p.shared);
+    const other = p => p.a === u ? p.b : p.a;
 
     return `<div class="an-head">${profilePicker(u)}</div>
         <h2 class="p-name">${esc(u.name)}</h2>
@@ -316,8 +332,11 @@ function profileHtml(u) {
             enough ? ranked(id('dis'), dis, x => item(songLabel(x.s), `others ${r2(x.others)} · them ${x.r.toFixed(1)}`, signed(x.d)), 10)
                    : lock(`Needs ${RULES.pCompareMin} ratings on songs others have rated.`))}
         ${card('Taste twins', `Raters they agree with most (correlation) · ${RULES.twinMinShared}+ songs in common`,
-            twins.length ? ranked(id('twin'), twins, p => { const o = p.a === u ? p.b : p.a; return item(userLink(o.name), `${fmt(p.shared)} songs in common`, r2(p.r)); })
+            twins.length ? ranked(id('twin'), twins, p => item(userLink(other(p).name), `${fmt(p.shared)} songs in common`, r2(p.r)))
                          : lock(`Needs ${RULES.twinMinShared} songs in common with another rater.`))}
+        ${card('Opinion opponents', `Raters they agree with least (correlation) · ${RULES.twinMinShared}+ songs in common`,
+            opps.length ? ranked(id('opp'), opps, p => item(userLink(other(p).name), `${fmt(p.shared)} songs in common`, r2(p.r)))
+                        : lock(`Needs ${RULES.twinMinShared} songs in common with another rater.`))}
         </div>`;
 }
 
@@ -341,10 +360,11 @@ const rerender = () => renderAnalytics(renderAnalytics.arg);
 
 function wireAnalytics(el) {
     el.addEventListener('click', e => {
-        const t = e.target.closest('[data-more],[data-hist],[data-reset]');
+        const t = e.target.closest('[data-more],[data-hist],[data-bin],[data-reset]');
         if (!t) return;
         if (t.dataset.more) { open.has(t.dataset.more) ? open.delete(t.dataset.more) : open.add(t.dataset.more); }
         else if (t.dataset.hist) histMode = t.dataset.hist;
+        else if (t.dataset.bin) binSize = Number(t.dataset.bin);
         else for (const k of Object.keys(AN)) if (k.startsWith(t.dataset.reset)) AN[k] = AN_DEFAULTS[k];
         rerender();
     });
