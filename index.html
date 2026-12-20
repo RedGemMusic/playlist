@@ -14,6 +14,7 @@
         <div class="tabs" role="tablist">
             <button type="button" role="tab" data-view="live">Live Playlist</button>
             <button type="button" role="tab" data-view="removed">Removed Songs</button>
+            <button type="button" role="tab" data-view="analytics">Analytics</button>
         </div>
         <div class="columns" id="columns"></div>
         <div class="toolbar">
@@ -21,9 +22,11 @@
             <button type="button" class="reset" id="reset" disabled>Reset filters</button>
         </div>
         <section id="library"></section>
+        <section id="analytics" hidden></section>
 
         <p class="updated" id="updated"></p>
     </div>
     <script src="library.js"></script>
+    <script src="analytics.js"></script>
 </body>
 </html>

@@ -12,6 +12,8 @@
 //   ratings [songIx, userIx, rating]     (each rater's latest rating)
 //   removed, removedRatings              the same shapes, for the songs in
 //           Music\6 - Removed (the Removed Songs tab; #removed in the URL)
+//   trendsetters [userIx, meanAbsDiff, songs]  per-user summary for the
+//           Analytics tab (analytics.js; #analytics, #analytics/<username>)
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -84,15 +86,21 @@ function makeSongs(rows, ratings) {
     return list;
 }
 
-// The tab comes from the URL (#removed), so either tab can be linked to.
+// The tab comes from the URL (#removed, #analytics, #analytics/<username> for a
+// profile), so any tab can be linked to.
 function showView(v) {
-    view = v === 'removed' ? 'removed' : 'live';
-    songs = lists[view];
+    const [base, ...rest] = (v || '').split('/');
+    view = base === 'removed' || base === 'analytics' ? base : 'live';
     document.querySelectorAll('.tabs button').forEach(b => {
         const on = b.dataset.view === view;
         b.classList.toggle('on', on);
         b.setAttribute('aria-selected', on);
     });
+    const a = view === 'analytics';
+    for (const s of ['#columns', '.toolbar', '#library']) $(s).hidden = a;
+    $('#analytics').hidden = !a;
+    if (a) renderAnalytics(rest.join('/'));
+    else { songs = lists[view]; render(); }
 }
 
 function init(data) {
@@ -100,16 +108,15 @@ function init(data) {
     lists.live = makeSongs(D.songs, D.ratings);
     lists.removed = makeSongs(D.removed || [], D.removedRatings || []);
     document.querySelectorAll('.tabs button').forEach(b => {
-        b.insertAdjacentHTML('beforeend', `<span class="n">${fmt(lists[b.dataset.view].length)}</span>`);
+        if (lists[b.dataset.view]) b.insertAdjacentHTML('beforeend', `<span class="n">${fmt(lists[b.dataset.view].length)}</span>`);
         b.addEventListener('click', () => {
-            if (b.dataset.view === view) return;
-            history.replaceState(null, '', b.dataset.view === 'removed' ? '#removed' : location.pathname + location.search);
+            // The Analytics tab also leads back from a profile to the overview.
+            if (b.dataset.view === view && (view !== 'analytics' || location.hash === '#analytics')) return;
+            history.replaceState(null, '', b.dataset.view === 'live' ? location.pathname + location.search : '#' + b.dataset.view);
             showView(b.dataset.view);
-            render();
         });
     });
-    window.addEventListener('hashchange', () => { showView(location.hash.slice(1)); render(); });
-    showView(location.hash.slice(1));
+    window.addEventListener('hashchange', () => showView(location.hash.slice(1)));
 
     const saved = load(STORE);
     for (const c of COLS) shown[c.key] = saved && typeof saved[c.key] === 'boolean' ? saved[c.key] : c.on;
@@ -127,7 +134,7 @@ function init(data) {
     window.addEventListener('resize', () => { clearTimeout(t); t = setTimeout(applyWidths, 100); });
 
     $("#updated").textContent = `Updated ${new Date(D.updated).toLocaleString()} · refreshed about every 15 minutes`;
-    render();
+    showView(location.hash.slice(1));
 }
 
 // ------------------------------------------------------------------ columns
