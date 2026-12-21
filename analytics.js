@@ -39,13 +39,6 @@ const userLink = name => `<a class="ulink" href="#analytics/${encodeURIComponent
 const songLabel = s => `${esc(s.title)} <span class="sub">${esc(s.game)}</span>`;
 const lock = hint => `<div class="lock">${LOCKED}${hint ? `<span>${esc(hint)}</span>` : ''}</div>`;
 
-function pearson(x, y) {
-    const n = x.length, mx = mean(x), my = mean(y);
-    let sxy = 0, sxx = 0, syy = 0;
-    for (let i = 0; i < n; i++) { const a = x[i] - mx, b = y[i] - my; sxy += a * b; sxx += a * a; syy += b * b; }
-    return sxx && syy ? sxy / Math.sqrt(sxx * syy) : null;
-}
-
 // ------------------------------------------------------------------ compute
 
 function computeAnalytics() {
@@ -80,13 +73,13 @@ function computeAnalytics() {
     for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) {
         let a = all[i], b = all[j];
         if (a.by.size > b.by.size) [a, b] = [b, a];
-        const x = [], y = [];
-        for (const [s, r] of a.by) if (b.by.has(s)) { x.push(r); y.push(b.by.get(s)); }
-        if (x.length < RULES.twinMinShared) continue;
-        const r = pearson(x, y);
-        if (r != null) pairs.push({ a: all[i], b: all[j], r, shared: x.length });
+        // How far apart their two ratings are, on average, on the songs both rated.
+        let shared = 0, tot = 0;
+        for (const [s, r] of a.by) if (b.by.has(s)) { shared++; tot += Math.abs(r - b.by.get(s)); }
+        if (shared < RULES.twinMinShared) continue;
+        pairs.push({ a: all[i], b: all[j], diff: tot / shared, shared });
     }
-    pairs.sort((p, q) => q.r - p.r || q.shared - p.shared);
+    pairs.sort((p, q) => p.diff - q.diff || q.shared - p.shared);
 
     const el = all.filter(u => u.eligible);
     const elPairs = pairs.filter(p => p.a.eligible && p.b.eligible);
@@ -96,7 +89,7 @@ function computeAnalytics() {
         generous: [...el].sort((a, b) => b.bias - a.bias),
         harsh: [...el].sort((a, b) => a.bias - b.bias),
         twins: elPairs,
-        opp: [...elPairs].sort((p, q) => p.r - q.r || q.shared - p.shared),
+        opp: [...elPairs].sort((p, q) => q.diff - p.diff || q.shared - p.shared),
     };
     const multi = songs.filter(s => s.ratings.length >= RULES.songMinRaters);
     A = {
@@ -153,9 +146,8 @@ function histogram(series, { pct, unit }) {
         return pct ? c.map(x => x / s.values.length * 100) : c;
     });
     const W = 800, H = 260, L = 46, R = 10, T = 12, B = 34, pw = W - L - R, ph = H - T - B;
-    const gap = 0.6;                                  // space (in bars) before the 10.0 bar
-    const bw = pw / (nb + 1 + gap);
-    const xOf = k => L + (k < nb ? k : nb + gap) * bw;
+    const bw = pw / (nb + 1);
+    const xOf = k => L + k * bw;
     const max = Math.max(...counts.flat()) || 1;
     const step = niceStep(max / 4);
     const top = Math.ceil(max / step) * step;
@@ -164,11 +156,10 @@ function histogram(series, { pct, unit }) {
     let g = '';
     for (let v = 0; v <= top + 1e-9; v += step)
         g += `<line class="grid" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text class="ax" x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${pct ? Math.round(v) + '%' : fmt(v)}</text>`;
-    for (let x = lo; x < hi; x++) {
+    for (let x = lo; x <= hi; x++) {
         const ex = xOf(Math.round((x - lo) / bin));
         g += `<line class="tick" x1="${ex}" x2="${ex}" y1="${T + ph}" y2="${T + ph + 5}"/><text class="ax" x="${ex}" y="${H - 12}" text-anchor="middle">${x}</text>`;
     }
-    g += `<text class="ax" x="${xOf(nb) + bw / 2}" y="${H - 12}" text-anchor="middle">10</text>`;
     counts.forEach((c, si) => {
         const inset = si ? bw * 0.28 : Math.min(1, bw * 0.06);
         c.forEach((v, k) => {
@@ -238,7 +229,7 @@ function overviewHtml() {
     const ustat = u => `avg rating ${r2(u.avg)} · ${fmt(u.n)} ratings`;
     const b = A.boards;
     const pairCard = (title, crit, id, rows) => card(title, `${crit} · ${RULES.twinMinShared}+ songs in common`,
-        rows.length ? ranked(id, rows, p => item(`${userLink(p.a.name)} &amp; ${userLink(p.b.name)}`, `${fmt(p.shared)} songs in common`, r2(p.r)))
+        rows.length ? ranked(id, rows, p => item(`${userLink(p.a.name)} &amp; ${userLink(p.b.name)}`, `${fmt(p.shared)} songs in common`, '±' + r2(p.diff)))
                     : '<p class="lock">Nobody qualifies yet.</p>');
     const acc = [
         card('🤝 Most Agreeable', 'Closest, on average, to the other raters on the same songs',
@@ -249,8 +240,8 @@ function overviewHtml() {
             ranked('gen', b.generous, u => item(userLink(u.name), ustat(u), signed(u.bias)))),
         card('🧊 Harshest Critic', 'Rates lowest compared with the other raters on the same songs',
             ranked('harsh', b.harsh, u => item(userLink(u.name), ustat(u), signed(u.bias)))),
-        pairCard('👯 Taste Twins', 'The pairs whose ratings agree most (correlation)', 'twins', b.twins),
-        pairCard('⚔️ Opinion Opponents', 'The pairs whose ratings agree least (correlation)', 'opp', b.opp),
+        pairCard('👯 Taste Twins', 'The pairs whose ratings are closest, on average, on the songs both rated', 'twins', b.twins),
+        pairCard('⚔️ Opinion Opponents', 'The pairs whose ratings are furthest apart, on average, on the songs both rated', 'opp', b.opp),
     ];
 
     return `<div class="an-head">${picker}</div>
@@ -313,7 +304,7 @@ function profileHtml(u) {
     const favs = [...u.list].sort((a, b) => b.r - a.r || (b.s.rating ?? 0) - (a.s.rating ?? 0));
     const dis = [...u.cmp].sort((a, b) => Math.abs(b.d) - Math.abs(a.d));
     const twins = A.pairs.filter(p => p.a === u || p.b === u);
-    const opps = [...twins].sort((p, q) => p.r - q.r || q.shared - p.shared);
+    const opps = [...twins].sort((p, q) => q.diff - p.diff || q.shared - p.shared);
     const other = p => p.a === u ? p.b : p.a;
 
     return `<div class="an-head">${profilePicker(u)}</div>
@@ -331,11 +322,11 @@ function profileHtml(u) {
         ${card('Biggest disagreements', `Where their rating differs most from the other raters' average`,
             enough ? ranked(id('dis'), dis, x => item(songLabel(x.s), `others ${r2(x.others)} · them ${x.r.toFixed(1)}`, signed(x.d)), 10)
                    : lock(`Needs ${RULES.pCompareMin} ratings on songs others have rated.`))}
-        ${card('Taste twins', `Raters they agree with most (correlation) · ${RULES.twinMinShared}+ songs in common`,
-            twins.length ? ranked(id('twin'), twins, p => item(userLink(other(p).name), `${fmt(p.shared)} songs in common`, r2(p.r)))
+        ${card('Taste twins', `Raters whose ratings are closest to theirs, on average, on songs both rated · ${RULES.twinMinShared}+ songs in common`,
+            twins.length ? ranked(id('twin'), twins, p => item(userLink(other(p).name), `${fmt(p.shared)} songs in common`, '±' + r2(p.diff)))
                          : lock(`Needs ${RULES.twinMinShared} songs in common with another rater.`))}
-        ${card('Opinion opponents', `Raters they agree with least (correlation) · ${RULES.twinMinShared}+ songs in common`,
-            opps.length ? ranked(id('opp'), opps, p => item(userLink(other(p).name), `${fmt(p.shared)} songs in common`, r2(p.r)))
+        ${card('Opinion opponents', `Raters whose ratings are furthest from theirs, on average, on songs both rated · ${RULES.twinMinShared}+ songs in common`,
+            opps.length ? ranked(id('opp'), opps, p => item(userLink(other(p).name), `${fmt(p.shared)} songs in common`, '±' + r2(p.diff)))
                         : lock(`Needs ${RULES.twinMinShared} songs in common with another rater.`))}
         </div>`;
 }
